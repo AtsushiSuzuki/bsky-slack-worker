@@ -260,6 +260,7 @@ async function postToSlack(webhookUrl: string, blocks: any[]): Promise<void> {
 		});
 	let res = await submit(blocks);
 	if (!res.ok && blocks.some(block => block.type === "image")) {
+		console.log(`submit to slack with images failed: ${res.status}: ${res.statusText}\n${await res.text()}`);
 		// The image URLs may be inaccessible for Slack; retry without image blocks.
 		res = await submit(blocks.filter(block => block.type !== "image"));
 	}
@@ -336,6 +337,7 @@ export default {
 				const embed: any = post.embed ?? {};
 				const embedMedia: any = embed.$type === "app.bsky.embed.recordWithMedia#view" ? embed.media : embed;
 				const imagesEmbed = asEmbedView(embedMedia, "app.bsky.embed.images#view");
+				const galleryEmbed = asEmbedView(embedMedia, "app.bsky.embed.gallery#view");
 				const externalEmbed = asEmbedView(embedMedia, "app.bsky.embed.external#view");
 				const message = linkifyText(record.text ?? "", collectLinkSpans(record));
 				if (message.mrkdwn) {
@@ -347,14 +349,20 @@ export default {
 						}
 					});
 				}
-				if (imagesEmbed) {
-					for (const image of imagesEmbed.images) {
-						blocks.push({
-							type: "image",
-							image_url: image.thumb,
-							alt_text: image.alt || "",
-						});
-					}
+				// app.bsky.embed.images#view has `images[].thumb`; the newer
+				// app.bsky.embed.gallery#view has `items[].thumbnail`.
+				const images: {url: string; alt?: string}[] = [
+					...(imagesEmbed?.images ?? []).map((image: any) => ({url: image.thumb, alt: image.alt})),
+					...(galleryEmbed?.items ?? [])
+						.filter((item: any) => item?.thumbnail)
+						.map((item: any) => ({url: item.thumbnail, alt: item.alt})),
+				];
+				for (const image of images) {
+					blocks.push({
+						type: "image",
+						image_url: image.url,
+						alt_text: image.alt || "",
+					});
 				}
 				const cardUri = externalEmbed?.external?.uri ?? message.links[0];
 				if (cardUri) {
